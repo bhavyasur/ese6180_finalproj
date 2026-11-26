@@ -1,0 +1,19 @@
+pick a controller that's designed to make the 
+learned closed-loop EdISS, express model mismatch as 
+a disturbance to the nominal closed loop, and 
+investigate whether EdISS gives a bound on the 
+resulting trajectory deviation. Can you account 
+for the distribution shift this causes between 
+training and deployment?
+
+Exponential Incremental Input-to-State Stability: we pick a controller
+that makes the learned closed-loop stbale by ediss. then test model mismatch compared
+to nominal closed loop. then see if we have a bound.
+
+- involve an investigation of approximation vs estimation error.
+
+test controller with a known closed-loop guarantee, and test one that does not have a known guarantee.
+
+EDMD vs SafEDMD to show no vs yes avoidance of bound if the test data leaves the training distribution.
+
+Then try DaGGER style refitting loop.
