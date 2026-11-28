@@ -1,4 +1,6 @@
 """
+GITHUB REPO: https://github.com/thecodebeatz/pendulum-simulation.git
+
 Code downloaded from: http://codebeats.net
 by: "Tomás Jaramillo Quintero"
 License: This code is under a Creative Commons Attribution 3.0 Unported License
@@ -41,6 +43,11 @@ for i in range(91):
     x.append(i)       # Angle in degrees
     Ts.append(T)      # Period in seconds
     Ts_Tsh.append(TsTsh)  # Ratio of Period to Simple Harmonic Period
+
+## adding in saving code
+# x is the list of degrees
+# Ts is list of periods in seconds
+# Ts_Tsh is list of ratios of period to simple harmonic period
 
 # Add labels and plot the results
 plt.xlabel('Theta_o (degrees)')
