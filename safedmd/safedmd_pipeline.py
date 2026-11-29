@@ -15,18 +15,26 @@ Prototype pipeline for a SafEDMD-style experiment.
 
 Systems
   "benchmark" : SafEDMD's own example  x1' = -2 x1,  x2' = x2 - x1^2 + u   (Strasser et al., Eq. 35)
-  "pendulum"  : inverted pendulum, extended from thecodebeatz/pendulum-simulation (dy2dt)
+  "pendulum"  : inverted pendulum from pendulum/model.py, which calls the repo's dy2dt
                 theta'' = (g/L) sin(theta) - b theta' + u/(m L^2),  theta measured from upright
 
-Requires: numpy, scipy, matplotlib.
+Usage (from the repo root, e.g. in safedmd_experiment.ipynb):
+    from safedmd.safedmd_pipeline import System, fit_bilinear, error_constants, ...
+
+Requires: numpy, scipy.  (Plots live in the notebook.)
 """
 import numpy as np
+
+from pendulum.model import f_upright, g as G_PEND, L as L_PEND, M as M_PEND, B as B_PEND
 from scipy.linalg import solve_discrete_are, solve_discrete_lyapunov
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 
 rng = np.random.default_rng(0)
+
+
+def set_seed(seed):
+    """Reset the random generator so notebook runs are reproducible."""
+    global rng
+    rng = np.random.default_rng(seed)
 
 
 # ---------------------------------------------------------------------------
@@ -36,7 +44,7 @@ class System:
     def __init__(self, name):
         self.name = name
         if name == "pendulum":
-            self.g, self.L, self.m, self.b = 9.8, 1.0, 1.0, 0.1
+            self.g, self.L, self.m, self.b = G_PEND, L_PEND, M_PEND, B_PEND
             self.dt = 0.05
             self.X = np.array([[-0.8, 0.8], [-2.0, 2.0]])
             self.ubar, self.umax = 1.0, 6.0
@@ -49,10 +57,9 @@ class System:
             self.labels = (r"$x_1$", r"$x_2$")
 
     def f(self, x, u):
-        a, c = x[..., 0], x[..., 1]
         if self.name == "pendulum":
-            return np.stack([c, (self.g / self.L) * np.sin(a) - self.b * c
-                             + u / (self.m * self.L**2)], axis=-1)
+            return f_upright(x, u, L=self.L, m=self.m, b=self.b)
+        a, c = x[..., 0], x[..., 1]
         return np.stack([self.rho_ * a, self.lam * (c - a**2) + u], axis=-1)
 
     def step(self, x, u, n_sub=10):
@@ -136,6 +143,19 @@ def controllability_report(model):
     return out
 
 
+def jacobian_lqr(sys, q=10.0):
+    """Baseline that uses the TRUE model: LQR on the exact sampled-data linearization at 0."""
+    e = 1e-6
+    Ad = np.zeros((2, 2))
+    for i in range(2):
+        d = np.zeros(2); d[i] = e
+        Ad[:, i] = (sys.step(d, 0.0) - sys.step(-d, 0.0)) / (2 * e)
+    Bd = ((sys.step(np.zeros(2), e) - sys.step(np.zeros(2), -e)) / (2 * e)).reshape(2, 1)
+    Q = q * np.eye(2); R = np.array([[1.0]])
+    P = solve_discrete_are(Ad, Bd, Q, R)
+    return -np.linalg.solve(R + Bd.T @ P @ Bd, Bd.T @ P @ Ad)
+
+
 # ---------------------------------------------------------------------------
 # Step 6: Proposition 1 certificate
 # ---------------------------------------------------------------------------
@@ -177,45 +197,3 @@ def roa_grid(sys, policy, T, n=25, scale=1.5):
         for j, cj in enumerate(c):
             ok[j, i] = np.linalg.norm(simulate(sys, policy, np.array([ai, cj]), T)[-1]) < 1e-2
     return a, c, ok
-
-
-def run(name, T_sim, d_list):
-    sys = System(name)
-    print(f"\n=== {name}  (dt = {sys.dt}, dictionary size N = {sys.lift(np.zeros(2)).size}) ===")
-    model = fit_bilinear(sys, max(d_list))
-    print("Eigenvalues of lifted A and modal input gain |w_i^T B0|:")
-    for ev, gain in controllability_report(model):
-        tag = "  <-- unstable" if abs(ev) > 1 else ""
-        print(f"   lambda = {ev.real:+.4f}{ev.imag:+.4f}j   |w^T B0| = {gain:.2e}{tag}")
-    print(f"{'d':>7} {'c_x':>9} {'c_u':>9} {'rho':>7} {'cond(P)':>10} {'rho~(0)':>9} {'r_max':>8}")
-    for d in d_list:
-        m = fit_bilinear(sys, d)
-        c_x, c_u = error_constants(sys, m)
-        K = lifted_lqr(m)
-        cert = certificate(m, K, c_x, c_u)
-        if "rho" in cert:
-            print(f"{d:>7} {c_x:9.4f} {c_u:9.4f} {cert['rho']:7.4f} {cert['condP']:10.1f} "
-                  f"{cert['rho_tilde0']:9.4f} {cert['r_max']:8.4f}")
-        else:
-            print(f"{d:>7} {c_x:9.4f} {c_u:9.4f}   -- {cert['reason']}")
-    K = lifted_lqr(model)
-    policy = lambda x: (K @ sys.lift(x)).item()
-    return sys, policy
-
-
-if __name__ == "__main__":
-    out = {}
-    out["benchmark"] = run("benchmark", 600, [50, 200, 1000, 5000])
-    out["pendulum"] = run("pendulum", 200, [100, 1000, 10000])
-
-    fig, ax = plt.subplots(1, 2, figsize=(10, 4))
-    for k, (name, T) in enumerate([("benchmark", 600), ("pendulum", 200)]):
-        sys, pol = out[name]
-        a, c, ok = roa_grid(sys, pol, T)
-        ax[k].contourf(a, c, ok.astype(float), levels=[-0.5, 0.5, 1.5], colors=["#eeeeee", "#7fb3d5"])
-        ax[k].add_patch(plt.Rectangle((sys.X[0, 0], sys.X[1, 0]), np.ptp(sys.X[0]), np.ptp(sys.X[1]),
-                                      fill=False, ls="--", color="k", label="data set X"))
-        ax[k].set_title(f"{name}: empirical ROA of lifted LQR ({ok.mean():.0%} of grid)")
-        ax[k].set_xlabel(sys.labels[0]); ax[k].set_ylabel(sys.labels[1]); ax[k].legend(loc="upper right")
-    plt.tight_layout(); plt.savefig("prototype_roa.png", dpi=130)
-    print("\nSaved prototype_roa.png")
