@@ -109,10 +109,15 @@ class System:
 #   u = ubar data:  z+ = A1 z + c           (intercept c = B0 ubar)
 #   => B0 = c / ubar,  Bt = (A1 - A) / ubar
 # ---------------------------------------------------------------------------
-def fit_bilinear(sys, d):
+def fit_bilinear(sys, d, noise=0.0):
+    """noise > 0: measured successors y~ = y + xi with xi uniform on [-noise, noise]^n (paper Sec. 5.2)."""
     X0, X1 = sys.sample_X(d), sys.sample_X(d)
-    Z0, Z0p = sys.lift(X0), sys.lift(sys.step(X0, 0.0))
-    Z1, Z1p = sys.lift(X1), sys.lift(sys.step(X1, sys.ubar))
+    Y0, Y1 = sys.step(X0, 0.0), sys.step(X1, sys.ubar)
+    if noise > 0:
+        Y0 = Y0 + rng.uniform(-noise, noise, Y0.shape)
+        Y1 = Y1 + rng.uniform(-noise, noise, Y1.shape)
+    Z0, Z0p = sys.lift(X0), sys.lift(Y0)
+    Z1, Z1p = sys.lift(X1), sys.lift(Y1)
     A = np.linalg.lstsq(Z0, Z0p, rcond=None)[0].T
     Z1a = np.hstack([Z1, np.ones((d, 1))])
     M = np.linalg.lstsq(Z1a, Z1p, rcond=None)[0].T
@@ -428,11 +433,12 @@ def safedmd_design(model, c_x, c_u, dphi, use18=True, solver="auto", eps=1e-7):
                 Pinv=np.linalg.inv(P), K=L @ np.linalg.inv(P), min_eig_17=ev17, max_eig_18=ev18)
 
 
-def delta_phi_from_paper(model, c_x, c_u, rz=1.0, solver="auto"):
-    """Two-step choice of Delta_Phi used for the pendulum in the paper (App. D):
-    solve (17) with Q~=-I, s~=0, r~ = 1/rz and without (18); then Q_z = -P^{-1}/||P^{-1}||, s_z = 0."""
+def delta_phi_from_paper(model, c_x, c_u, rz=2.5, rt_pre=1.0, solver="auto"):
+    """Two-step choice of Delta_Phi used for the pendulum in the paper (Sec. 5.2):
+    1) solve (17) with Q~_z = -I, s~_z = 0 and an arbitrary r~_z = rt_pre > 0, without (18) -> P;
+    2) Q_z = -P^{-1}/||P^{-1}||_2, s_z = 0, r_z = rz (paper: 2.5)."""
     N = model[0].shape[0]
-    pre = safedmd_design(model, c_x, c_u, DeltaPhi(-np.eye(N), np.zeros(N), rz), use18=False, solver=solver)
+    pre = safedmd_design(model, c_x, c_u, DeltaPhi(-np.eye(N), np.zeros(N), 1.0 / rt_pre), use18=False, solver=solver)
     if not pre["feasible"]:
         return None
     Pinv = pre["Pinv"]
